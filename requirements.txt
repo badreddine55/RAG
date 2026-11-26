@@ -1,0 +1,3 @@
+langchain_core
+langchain_text_splitters
+rank-bm25

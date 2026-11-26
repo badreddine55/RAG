@@ -52,7 +52,7 @@ on projects using version control systems such as Git.
 
 # splitter = RecursiveCharacterTextSplitter.from_language(
 #     language=Language.PYTHON,
-#     chunk_size=80,
+#     max_chunk_size=80,
 #     chunk_overlap=20,
 #     add_start_index=True,
 # )
@@ -66,7 +66,7 @@ for i, chunk in enumerate(chunks):
 
     
 splitter_md = RecursiveCharacterTextSplitter(
-            chunk_size=300,
+            max_chunk_size=300,
             chunk_overlap=0,
             separators=["\n## ", "\n# ", "\n\n", "\n", " ", ""],
             add_start_index=True
