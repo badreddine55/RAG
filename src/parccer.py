@@ -1,10 +1,13 @@
+"""Discover source files for the RAG indexing pipeline."""
 
 from pathlib import Path
 
 
 class Parccer:
+    """Discover Python code and documentation files."""
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Initialize supported extensions and ignored directories."""
         self.code_files: list[str] = []
         self.doc_files: list[str] = []
 
@@ -22,20 +25,16 @@ class Parccer:
         self,
         root: str | Path,
     ) -> tuple[list[str], list[str]]:
-        """Find the files to index under a root directory.
-
-        Args:
-            root: Directory to scan, e.g. "data/raw".
-
-        Returns:
-            A tuple (code_files, doc_files) of sorted path strings.
-        """
+        """Return sorted code and documentation paths."""
         root_path = Path(root)
 
         if not root_path.is_dir():
             raise FileNotFoundError(
                 f"Not a directory: {root_path}"
             )
+
+        self.code_files.clear()
+        self.doc_files.clear()
 
         for path in sorted(root_path.rglob("*")):
             if not path.is_file():
@@ -52,4 +51,4 @@ class Parccer:
             elif suffix in self.doc_ext:
                 self.doc_files.append(path.as_posix())
 
-        return self.code_files, self.doc_files
+        return self.code_files.copy(), self.doc_files.copy()

@@ -1,9 +1,8 @@
-
 """Manage the persistent index manifest for the RAG pipeline."""
 
+import hashlib
 import json
 import os
-import hashlib
 import tempfile
 
 from copy import deepcopy
@@ -11,23 +10,25 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.documents import Document
+
 from .tokenizer import Tokenize
-from src.embedder import Embedder
-from src.process import Process
+
 
 class Indexer:
-    """Load, manage, and save the index dictionary."""
+    """Manage indexed files, configurations and persistence."""
 
     def __init__(
         self,
-        index_path: str = "data/index.json",
+        index_path: str = "data/processed/index.json",
         max_chunk_size: int = 2000,
         code_overlap: int = 0,
         doc_overlap: int = 0,
     ) -> None:
         """Initialize the indexer and load the saved index."""
         if max_chunk_size <= 0:
-            raise ValueError("max_chunk_size must be greater than zero")
+            raise ValueError(
+                "max_chunk_size must be greater than zero"
+            )
 
         if not 0 <= code_overlap < max_chunk_size:
             raise ValueError("Invalid code_overlap")
@@ -41,9 +42,11 @@ class Indexer:
             "max_chunk_size": max_chunk_size,
             "code_overlap": code_overlap,
             "doc_overlap": doc_overlap,
+            "tokenizer_version": 1,
+            "filename_weight": 1,
         }
 
-        self._default_index = {
+        self._default_index: dict[str, Any] = {
             "config": deepcopy(self.current_config),
             "files": {},
         }
@@ -52,12 +55,13 @@ class Indexer:
         self.tokenizer = Tokenize()
 
     def load_index(self) -> dict[str, Any]:
-        """Load a saved index or return a new default index."""
+        """Load and validate the saved index."""
         if not self.index_path.is_file():
             if self.index_path.exists():
                 raise ValueError(
                     f"Index path is not a file: {self.index_path}"
                 )
+
             return deepcopy(self._default_index)
 
         try:
@@ -108,7 +112,9 @@ class Indexer:
         size = saved_config["max_chunk_size"]
 
         if size <= 0:
-            raise ValueError("Saved max_chunk_size must be positive")
+            raise ValueError(
+                "Saved max_chunk_size must be positive"
+            )
 
         for key in ("code_overlap", "doc_overlap"):
             value = saved_config[key]
@@ -130,58 +136,88 @@ class Indexer:
         return data
 
     def save_index(self) -> None:
-        """Save the current index dictionary to JSON."""
+        """Save the index atomically to prevent corrupted files."""
+        temp_path: Path | None = None
+
         try:
             self.index_path.parent.mkdir(
                 parents=True,
                 exist_ok=True,
             )
 
-            with self.index_path.open(
-                "w", encoding="utf-8"
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.index_path.parent,
+                delete=False,
             ) as file:
+                temp_path = Path(file.name)
+
                 json.dump(self.index, file, indent=4)
+
+            os.replace(temp_path, self.index_path)
 
         except (OSError, TypeError, ValueError) as err:
             raise OSError(
                 f"Cannot save index: {err}"
             ) from err
 
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+
     def file_hash(self, path: str) -> str:
-        """Calculate the SHA-256 hash of a file."""
+        """Calculate the SHA-256 hash of a source file."""
         sha256 = hashlib.sha256()
 
         with Path(path).open("rb") as file:
-            for block in iter(lambda: file.read(65536), b""):
+            for block in iter(
+                lambda: file.read(65536), b""
+            ):
                 sha256.update(block)
 
         return sha256.hexdigest()
 
     def config_changed(self) -> bool:
-        """Check whether chunking configuration has changed."""
+        """Check whether the indexing configuration changed."""
         return self.index["config"] != self.current_config
 
     def reset_index(self) -> None:
-        self.index["config"] = self.current_config
-        self.index["files"] = {}
+        """Reset the index using the current configuration."""
+        self.index = {
+            "config": deepcopy(self.current_config),
+            "files": {},
+        }
 
     def update_file(
         self,
         path: str,
         chunks: list[Document],
     ) -> None:
-        """Save a file's timestamp, hash, and chunks."""
+        """Store a file's timestamp, hash and tokenized chunks."""
         file_path = Path(path)
-        is_code = file_path.suffix == ".py"
-        preprocess = (
-            Process.preprocess_code if is_code else Process.preprocess_doc
+
+        filename_tokens = self.tokenizer.tokenize(
+            file_path.stem
         )
 
-        file_chunks = []
+        filename_weight = self.current_config["filename_weight"]
+
+        file_chunks: list[dict[str, Any]] = []
+
         for chunk in chunks:
+            content_tokens = self.tokenizer.tokenize(
+                chunk.page_content
+            )
+
+            tokens = (
+                content_tokens
+                + filename_tokens * filename_weight
+            )
+
             file_chunks.append({
                 "page_content": chunk.page_content,
-                "tokens": self.tokenizer.tokenize(preprocess(chunk.page_content)),
+                "tokens": tokens,
                 "metadata": chunk.metadata,
             })
 
@@ -195,11 +231,11 @@ class Indexer:
         self,
         paths: list[str],
     ) -> dict[str, list[str]]:
-        """Detect new, modified, deleted, and unchanged files."""
-        new_files_paths = []
-        modified_file_paths = []
-        deleted_file_paths = []
-        unchanged_file_paths = []
+        """Detect new, modified, deleted and unchanged files."""
+        new_files_paths: list[str] = []
+        modified_file_paths: list[str] = []
+        deleted_file_paths: list[str] = []
+        unchanged_file_paths: list[str] = []
 
         indexed_files = self.index["files"]
         current_paths = set(paths)
@@ -231,6 +267,7 @@ class Indexer:
             if current_hash == old_data.get("sha256"):
                 old_data["mtime_ns"] = current_mtime
                 unchanged_file_paths.append(path_file)
+
             else:
                 modified_file_paths.append(path_file)
 

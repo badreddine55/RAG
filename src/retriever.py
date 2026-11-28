@@ -1,11 +1,14 @@
-"""BM25 retrieval over the indexed chunks, plus dataset-level search."""
+"""Retrieve indexed chunks using BM25."""
 
 import json
+
 from pathlib import Path
+from typing import Any
 
 from tqdm import tqdm
-from .tokenizer import Tokenize
+
 from .bm25 import BM25
+from .tokenizer import Tokenize
 from .schemas import (
     MinimalSearchResults,
     MinimalSource,
@@ -16,21 +19,27 @@ from .schemas import (
 
 
 class Retriever:
-    """Rank indexed chunks with BM25 and build search results."""
+    """Rank indexed chunks and construct search results."""
 
     def __init__(self, index_path: str) -> None:
-        """Initialize the retriever."""
+        """Initialize the retriever and its tokenizer."""
         self.index_path = index_path
+
         self.page_content: list[str] = []
         self.tokens: list[list[str]] = []
-        self.metadata: list[dict] = []
+        self.metadata: list[dict[str, Any]] = []
+
         self.bm25: BM25 | None = None
         self.tokenizer = Tokenize()
 
     def load_chunks(self) -> None:
-        """Load chunk texts and metadata from the index file."""
-        with Path(self.index_path).open("r", encoding="utf-8") as file:
+        """Load indexed content, tokens and metadata."""
+        with Path(self.index_path).open(
+            "r", encoding="utf-8"
+        ) as file:
             index = json.load(file)
+
+        self.bm25 = None
 
         self.tokens.clear()
         self.page_content.clear()
@@ -38,19 +47,35 @@ class Retriever:
 
         for file_data in index["files"].values():
             for chunk in file_data["chunks"]:
-                self.page_content.append(chunk["page_content"])
+                self.page_content.append(
+                    chunk["page_content"]
+                )
+
                 self.tokens.append(chunk["tokens"])
                 self.metadata.append(chunk["metadata"])
 
+    def build_bm25(
+        self,
+        k1: float = 1.2,
+        b: float = 1.0,
+    ) -> None:
+        """Build BM25 using the indexed chunk tokens."""
+        self.bm25 = BM25(
+            self.tokens,
+            k1=k1,
+            b=b,
+        )
 
-    def build_bm25(self, k1: float = 1.2, b: float = 0.5) -> None:
-        """Build the BM25 search model using indexed tokens."""
-        self.bm25 = BM25(self.tokens, k1=k1, b=b)
-
-    def search(self, query: str, k: int = 5) -> list[dict]:
-        """Return the top K relevant chunks using BM25."""
+    def search(
+        self,
+        query: str,
+        k: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Return the top-k relevant chunks."""
         if self.bm25 is None:
-            raise RuntimeError("BM25 has not been initialized.")
+            raise RuntimeError(
+                "BM25 has not been initialized"
+            )
 
         if k <= 0:
             return []
@@ -68,10 +93,10 @@ class Retriever:
             reverse=True,
         )[:k]
 
-        results = []
+        results: list[dict[str, Any]] = []
 
         for index in top_indices:
-            score = float(scores[index])
+            score = scores[index]
 
             if score <= 0:
                 continue
@@ -84,37 +109,46 @@ class Retriever:
             })
 
         return results
-    def to_source(self, result: dict) -> MinimalSource:
-        """Convert one search result into a source location."""
+
+    def to_source(
+        self,
+        result: dict[str, Any],
+    ) -> MinimalSource:
+        """Convert a retrieved chunk into a source location."""
         start = result["metadata"]["start_index"]
+
         return MinimalSource(
             file_path=result["metadata"]["source"],
             first_character_index=start,
-            last_character_index=start + len(result["origine_content"]),
+            last_character_index=(
+                start + len(result["origine_content"])
+            ),
         )
 
-    def search_sources(self, query: str, k: int = 5) -> list[MinimalSource]:
-        """Return the top-k results as source locations."""
-        return [self.to_source(r) for r in self.search(query, k)]
+    def search_sources(
+        self,
+        query: str,
+        k: int = 5,
+    ) -> list[MinimalSource]:
+        """Return the top-k source locations."""
+        return [
+            self.to_source(result)
+            for result in self.search(query, k)
+        ]
 
     def search_question(
         self,
         item: UnansweredQuestion,
         k: int,
     ) -> MinimalSearchResults:
-        """Retrieve the top-k sources for one question.
-
-        Args:
-            item: The question (an AnsweredQuestion works too).
-            k: Number of sources to retrieve.
-
-        Returns:
-            The results, with the same question_id as the input.
-        """
+        """Retrieve sources for one dataset question."""
         sources: list[MinimalSource] = []
 
         if item.question.strip():
-            sources = self.search_sources(item.question, k)
+            sources = self.search_sources(
+                item.question,
+                k,
+            )
 
         return MinimalSearchResults(
             question_id=item.question_id,
@@ -122,8 +156,12 @@ class Retriever:
             retrieved_sources=sources,
         )
 
-    def search_all(self, dataset: RagDataset, k: int) -> StudentSearchResults:
-        """Search every question of a dataset."""
+    def search_all(
+        self,
+        dataset: RagDataset,
+        k: int,
+    ) -> StudentSearchResults:
+        """Retrieve sources for every question in a dataset."""
         if k <= 0:
             raise ValueError("k must be a positive integer")
 
@@ -136,7 +174,10 @@ class Retriever:
             )
         ]
 
-        return StudentSearchResults(search_results=retrieved, k=k)
+        return StudentSearchResults(
+            search_results=retrieved,
+            k=k,
+        )
 
     def save(
         self,
@@ -144,16 +185,22 @@ class Retriever:
         dataset_path: str,
         save_directory: str,
     ) -> Path:
-        """Save search results to a JSON file and return its path."""
+        """Save search results and return the output path."""
         try:
             output_dir = Path(save_directory)
-            output_dir.mkdir(parents=True, exist_ok=True)
+
+            output_dir.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
 
             output_path = output_dir / Path(dataset_path).name
+
             output_path.write_text(
                 results.model_dump_json(indent=4),
                 encoding="utf-8",
             )
+
         except OSError as err:
             raise ValueError(
                 f"Cannot save search results: {err}"

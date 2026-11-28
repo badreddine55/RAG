@@ -1,2 +1,36 @@
-data/raw/vllm-0.10.1/
-__pycache__data/processed/index.json
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Tool caches
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Generated data
+data/processed/
+data/output/
+
+# External corpus
+data/raw/
+
+# External datasets
+datasets_public/
+
+# Model caches
+.cache/
+models_cache/
+
+# Temporary files
+*.tmp
+*.log
+
+# Editors
+.vscode/
+.idea/

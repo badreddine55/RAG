@@ -1,11 +1,13 @@
+"""Shared code-aware tokenizer for indexing and retrieval."""
 
 import re
 
 
 class Tokenize:
-    """Provide shared tokenization for indexing and retrieval."""
+    """Normalize text and extract technical identifier components."""
 
     def __init__(self) -> None:
+        """Compile word and identifier regular expressions."""
         self.word_pattern = re.compile(
             r"[A-Za-z0-9_]+"
         )
@@ -18,7 +20,7 @@ class Tokenize:
         )
 
     def tokenize(self, text: str) -> list[str]:
-        """Return normalized tokens and identifier components."""
+        """Return normalized words and identifier components."""
         tokens: list[str] = []
 
         for word in self.word_pattern.findall(text):
@@ -29,7 +31,7 @@ class Tokenize:
 
             tokens.append(normalized)
 
-            parts = []
+            parts: list[str] = []
 
             for part in word.split("_"):
                 parts.extend(
