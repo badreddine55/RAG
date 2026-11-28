@@ -1,8 +1,12 @@
-"""Coordinate indexing, search and evaluation workflows."""
+"""Coordinate indexing, retrieval and evaluation workflows."""
+
+import sys
 
 from pathlib import Path
+
+from langchain_core.documents import Document
 from tqdm import tqdm
-import sys
+
 from .dataset_loader import DatasetLoader
 from .evaluator import Evaluator
 from .indexer import Indexer
@@ -11,36 +15,59 @@ from .parccer import Parccer
 from .retriever import Retriever
 from .errors import handle_errors
 
+
 class RAG:
-    """Manage the indexing and retrieval workflows."""
+    """Coordinate the RAG pipeline components."""
 
     def __init__(
         self,
         directory: str = "data/raw/vllm-0.10.1",
         index_path: str = "data/processed/index.json",
     ) -> None:
-        """Store the corpus location, index location and chunk size."""
+        """Store the corpus and index locations."""
         self.directory = directory
         self.index_path = index_path
 
     @staticmethod
     def _non_empty(paths: list[str]) -> list[str]:
-        """Keep only the files that are not empty."""
-        return [p for p in paths if Path(p).stat().st_size > 0]
+        """Return paths of files that are not empty."""
+        return [
+            path for path in paths
+            if Path(path).stat().st_size > 0
+        ]
 
     @handle_errors
-    def index(self, max_chunk_size: int = 2000) -> None:
-        """Index new and modified files, and remove deleted files."""
-        code_paths, doc_paths = Parccer().load_files(self.directory)
+    def index(
+        self,
+        max_chunk_size: int = 2000,
+    ) -> None:
+        """Index new and modified files."""
+        if not 0 < max_chunk_size <= 2000:
+            raise ValueError(
+                "max_chunk_size must be between 1 and 2000"
+            )
+
+        code_paths, doc_paths = Parccer().load_files(
+            self.directory
+        )
+
         code_paths = self._non_empty(code_paths)
         doc_paths = self._non_empty(doc_paths)
+
         all_paths = code_paths + doc_paths
 
         chunker = Chunk(
             directory=self.directory,
             max_chunk_size=max_chunk_size,
         )
-        indexer = Indexer(self.index_path, max_chunk_size, 0, 0)
+
+        indexer = Indexer(
+            index_path=self.index_path,
+            max_chunk_size=max_chunk_size,
+            code_overlap=0,
+            doc_overlap=0,
+        )
+
         changes = indexer.detect_changes(all_paths)
 
         if indexer.config_changed():
@@ -48,23 +75,36 @@ class RAG:
                 "Configuration changed. Rebuilding index...",
                 file=sys.stderr,
             )
+
             to_process = all_paths
             indexer.reset_index()
-        else:
-            to_process = changes["new"] + changes["modified"]
 
-        chunks: dict[str, list] = {}
-        for path in tqdm(to_process, desc="Chunking", unit="file"):
+        else:
+            to_process = (
+                changes["new"] + changes["modified"]
+            )
+
+        chunks: dict[str, list[Document]] = {}
+
+        for path in tqdm(
+            to_process,
+            desc="Chunking",
+            unit="file",
+        ):
             file_chunks = chunker.chunk_file(path)
-            if file_chunks:
-                chunks[path] = file_chunks
+
+            chunks[path] = file_chunks
 
         for path, file_chunks in tqdm(
             chunks.items(),
             desc="Indexing",
             unit="file",
         ):
-            indexer.update_file(path, file_chunks)
+            if file_chunks:
+                indexer.update_file(path, file_chunks)
+
+            else:
+                indexer.index["files"].pop(path, None)
 
         for path in changes["deleted"]:
             indexer.index["files"].pop(path, None)
@@ -75,34 +115,45 @@ class RAG:
             len(info["chunks"])
             for info in indexer.index["files"].values()
         )
+
         print("New:", len(changes["new"]))
         print("Modified:", len(changes["modified"]))
         print("Deleted:", len(changes["deleted"]))
         print("Unchanged:", len(changes["unchanged"]))
+
         print(
             f"Ingestion complete! Indexed {total} chunks "
-            "under data/processed/"
+            f"under {Path(self.index_path).parent}/"
         )
+
     def _load_retriever(self) -> Retriever:
-        """Build a ready-to-use retriever from the saved index."""
+        """Load the saved index and initialize BM25."""
         retriever = Retriever(self.index_path)
 
         try:
             retriever.load_chunks()
+
         except FileNotFoundError as err:
             raise ValueError(
-                f"Index not found: {self.index_path}. Run index first."
+                f"Index not found: {self.index_path}. "
+                "Run index first."
             ) from err
 
         retriever.build_bm25()
+
         return retriever
 
     @handle_errors
-    def search(self, query: str, k: int = 5) -> None:
+    def search(
+        self,
+        query: str,
+        k: int = 5,
+    ) -> None:
         """Print the top-k sources for one question."""
         query = str(query)
+
         if not query.strip():
-            raise ValueError("The question must be not empty")
+            raise ValueError("The question must not be empty")
 
         if k <= 0:
             raise ValueError("k must be a positive integer")
@@ -117,19 +168,34 @@ class RAG:
             )
 
     @handle_errors
-    def search_dataset(self, dataset_path: str, k: int = 10, save_directory: str = "data/output/search_results") -> None:
-        """Search every question of a dataset and save the results."""
+    def search_dataset(
+        self,
+        dataset_path: str,
+        k: int = 10,
+        save_directory: str = "data/output/search_results",
+    ) -> None:
+        """Search a dataset and save its retrieval results."""
         dataset = DatasetLoader.load_dataset(dataset_path)
+
         retriever = self._load_retriever()
 
         results = retriever.search_all(dataset, k)
-        output = retriever.save(results, dataset_path, save_directory)
+
+        output = retriever.save(
+            results,
+            dataset_path,
+            save_directory,
+        )
 
         print(f"Saved student_search_results to {output}")
 
     @handle_errors
-    def evaluate(self, student_search_results_path: str, dataset_path: str) -> None:
-        """Print recall@k of saved search results."""
+    def evaluate(
+        self,
+        student_search_results_path: str,
+        dataset_path: str,
+    ) -> None:
+        """Evaluate saved retrieval results."""
         scores = Evaluator().evaluate_files(
             student_search_results_path,
             dataset_path,
