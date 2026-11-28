@@ -14,7 +14,9 @@ from .models import Chunk
 from .parccer import Parccer
 from .retriever import Retriever
 from .errors import handle_errors
-
+from .context_builder import ContextBuilder
+from .generator import Generator
+from .schemas import MinimalAnswer, UnansweredQuestion
 
 class RAG:
     """Coordinate the RAG pipeline components."""
@@ -203,3 +205,32 @@ class RAG:
 
         for k, value in scores.items():
             print(f"Recall@{k}: {value:.3f}")
+
+    @handle_errors
+    def answer(self, query: str, k: int = 5) -> None:
+        """Generate an answer using the top-k retrieved sources."""
+        if not query.strip():
+            raise ValueError("Query must not be empty")
+
+        if k <= 0:
+            raise ValueError("k must be greater than zero")
+
+        question = UnansweredQuestion(question=query)
+
+        retriever = self._load_retriever()
+        sources = retriever.search_sources(question.question, k=k)
+
+        builder = ContextBuilder(self.directory)
+        context = builder.build_context(sources)
+
+        generator = Generator()
+        answer = generator.generate(question.question, context)
+
+        result = MinimalAnswer(
+            question_id=question.question_id,
+            question=question.question,
+            retrieved_sources=sources,
+            answer=answer,
+        )
+
+        print(result.model_dump_json(indent=4))
