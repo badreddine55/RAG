@@ -1,4 +1,4 @@
-.PHONY: install run debug clean lint
+.PHONY: install run debug clean lint test
 
 install:
 	uv sync
@@ -10,7 +10,7 @@ debug:
 	uv run python -m pdb -m src
 
 clean:
-	find src -type d -name "__pycache__" -exec rm -rf {} +
+	find src tests -type d -name "__pycache__" -prune -exec rm -rf {} +
 	rm -rf .mypy_cache .pytest_cache .ruff_cache
 
 lint:
@@ -21,3 +21,6 @@ lint:
 		--ignore-missing-imports \
 		--disallow-untyped-defs \
 		--check-untyped-defs
+
+test:
+	uv run python -m pytest

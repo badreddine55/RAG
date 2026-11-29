@@ -31,6 +31,13 @@ class Retriever:
 
         self.bm25: BM25 | None = None
         self.tokenizer = Tokenize()
+        self.stop_words = {
+            "what", "which", "how", "who",
+            "where", "when", "why",
+            "is", "are", "was", "were",
+            "a", "an", "the",
+            "does", "do", "did",
+        }
 
     def load_chunks(self) -> None:
         """Load indexed content, tokens and metadata."""
@@ -82,6 +89,13 @@ class Retriever:
 
         tokens = self.tokenizer.tokenize(query)
 
+        filtered_tokens = [
+            token for token in tokens
+            if token not in self.stop_words
+        ]
+
+        if filtered_tokens:
+            tokens = filtered_tokens
         if not tokens:
             return []
 

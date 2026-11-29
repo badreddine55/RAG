@@ -43,7 +43,7 @@ class Indexer:
             "code_overlap": code_overlap,
             "doc_overlap": doc_overlap,
             "tokenizer_version": 1,
-            "filename_weight": 1,
+            "filename_weight": 3,
         }
 
         self._default_index: dict[str, Any] = {

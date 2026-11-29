@@ -48,7 +48,6 @@ class Generator:
     def generate(self, question: str, context: str,) -> str:
         """Generate an answer from the retrieved context."""
         messages = self._build_prompt(question, context)
-        print(f"the messages are: {messages}\n")
         prompt = self.tokenizer.apply_chat_template(
             messages,
             tokenize=False,

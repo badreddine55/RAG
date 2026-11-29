@@ -16,7 +16,7 @@ from .retriever import Retriever
 from .errors import handle_errors
 from .context_builder import ContextBuilder
 from .generator import Generator
-from .schemas import MinimalAnswer, UnansweredQuestion
+from .schemas import MinimalAnswer, UnansweredQuestion, StudentSearchResults, StudentSearchResultsAndAnswer
 
 class RAG:
     """Coordinate the RAG pipeline components."""
@@ -234,3 +234,68 @@ class RAG:
         )
 
         print(result.model_dump_json(indent=4))
+    @handle_errors
+    def answer_dataset(
+        self,
+        student_search_results_path: str,
+        save_directory: str,
+    ) -> None:
+        """Generate answers for a dataset of retrieved sources."""
+        input_path = Path(student_search_results_path)
+
+        if not input_path.is_file():
+            raise FileNotFoundError(
+                f"Search results not found: {input_path}"
+            )
+
+        search_results = StudentSearchResults.model_validate_json(
+            input_path.read_text(encoding="utf-8")
+        )
+
+        builder = ContextBuilder(self.directory)
+        generator = Generator()
+
+        answers: list[MinimalAnswer] = []
+
+        for result in tqdm(
+            search_results.search_results,
+            desc="Generating answers",
+            unit="question",
+        ):
+            context = builder.build_context(
+                result.retrieved_sources
+            )
+
+            answer = generator.generate(
+                result.question,
+                context,
+            )
+
+            answers.append(
+                MinimalAnswer(
+                    question_id=result.question_id,
+                    question=result.question,
+                    retrieved_sources=result.retrieved_sources,
+                    answer=answer,
+                )
+            )
+
+        final_results = StudentSearchResultsAndAnswer(
+            search_results=answers,
+            k=search_results.k,
+        )
+
+        output_directory = Path(save_directory)
+        output_directory.mkdir(parents=True, exist_ok=True)
+
+        output_path = output_directory / input_path.name
+
+        output_path.write_text(
+            final_results.model_dump_json(indent=4),
+            encoding="utf-8",
+        )
+
+        print(
+            f"Saved student_search_results_and_answer "
+            f"to {output_path}"
+        )
