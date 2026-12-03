@@ -1,7 +1,6 @@
-"""Implementation of Okapi BM25 with an inverted index."""
+"""Implement Okapi BM25 using an inverted index."""
 
 import math
-
 from collections import Counter
 
 
@@ -14,7 +13,7 @@ class BM25:
         k1: float = 1.2,
         b: float = 1.0,
     ) -> None:
-        """Build the BM25 index over pre-tokenized documents."""
+        """Build an index over pre-tokenized documents."""
         if not math.isfinite(k1) or k1 <= 0:
             raise ValueError("k1 must be positive and finite")
 
@@ -30,7 +29,6 @@ class BM25:
         self.doc_len: list[int] = []
         self.postings: dict[str, list[tuple[int, int]]] = {}
         self.idf: dict[str, float] = {}
-
         self.document_frequencies: dict[str, int] = {}
 
         self._calculate_doc_lengths(corpus)
@@ -68,7 +66,7 @@ class BM25:
                     term, []
                 ).append((doc_id, freq))
 
-    def _calculate_idf(self) -> dict[str, float]:
+    def _calculate_idf(self) -> None:
         """Calculate inverse document frequencies."""
         for term, df in self.document_frequencies.items():
             non_df = self.num_docs - df
@@ -77,13 +75,11 @@ class BM25:
                 1 + (non_df + 0.5) / (df + 0.5)
             )
 
-        return self.idf
-
     def get_scores(
         self,
         query_tokens: list[str],
     ) -> list[float]:
-        """Calculate BM25 relevance scores for all documents."""
+        """Calculate BM25 scores for all indexed documents."""
         scores: list[float] = [0.0] * self.num_docs
 
         if self.avgdl == 0:
@@ -104,7 +100,6 @@ class BM25:
                 )
 
                 score = idf * numerator / denominator
-
                 scores[doc_id] += score
 
         return scores

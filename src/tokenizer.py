@@ -1,10 +1,10 @@
-"""Shared code-aware tokenizer for indexing and retrieval."""
+"""Provide a shared tokenizer for code and documentation."""
 
 import re
 
 
-class Tokenize:
-    """Normalize text and extract technical identifier components."""
+class Tokenizer:
+    """Normalize words and extract identifier components."""
 
     def __init__(self) -> None:
         """Compile word and identifier regular expressions."""

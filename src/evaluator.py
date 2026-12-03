@@ -1,7 +1,6 @@
 """Evaluate retrieval results using Recall@k."""
 
 import warnings
-
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -60,6 +59,9 @@ class Evaluator:
             - b.first_character_index
         )
 
+        if length_a <= 0 or length_b <= 0:
+            return 0.0
+
         union = length_a + length_b - intersection
 
         if union <= 0:
@@ -85,6 +87,9 @@ class Evaluator:
         k: int,
     ) -> float:
         """Calculate Recall@k for one question."""
+        if k <= 0:
+            raise ValueError("k must be a positive integer")
+
         if not correct:
             return 0.0
 
@@ -105,7 +110,7 @@ class Evaluator:
             1, 3, 5, 10, 20, 50, 100
         ),
     ) -> dict[int, float]:
-        """Calculate average Recall@k across matched questions."""
+        """Calculate average recall across matched questions."""
         if any(k <= 0 for k in ks):
             raise ValueError("All k values must be positive")
 
@@ -119,17 +124,28 @@ class Evaluator:
                 "No evaluation k fits the retrieval depth"
             )
 
-        indexes_dataset: dict[str, list[MinimalSource]] = {
-            question.question_id: question.sources
-            for question in dataset.rag_questions
-            if isinstance(question, AnsweredQuestion)
-        }
+        indexes_dataset: dict[str, list[MinimalSource]] = {}
+
+        for question in dataset.rag_questions:
+            if not isinstance(question, AnsweredQuestion):
+                continue
+
+            if question.question_id in indexes_dataset:
+                raise ValueError(
+                    "Duplicate ground-truth question ID: "
+                    f"{question.question_id}"
+                )
+
+            indexes_dataset[question.question_id] = (
+                question.sources
+            )
 
         totals = {k: 0.0 for k in valid_ks}
 
         count = 0
-        seen_ids: set[str] = set()
         unmatched = 0
+
+        seen_ids: set[str] = set()
 
         for item in results.search_results:
             if item.question_id in seen_ids:
@@ -139,9 +155,7 @@ class Evaluator:
 
             seen_ids.add(item.question_id)
 
-            correct = indexes_dataset.get(
-                item.question_id
-            )
+            correct = indexes_dataset.get(item.question_id)
 
             if not correct:
                 unmatched += 1
@@ -197,11 +211,6 @@ class Evaluator:
                 )
             )
 
-        except FileNotFoundError as err:
-            raise ValueError(
-                f"File not found: {err.filename}"
-            ) from err
-
         except ValidationError as err:
             raise ValueError(
                 f"Invalid JSON structure: {err}"
@@ -210,11 +219,6 @@ class Evaluator:
         except UnicodeError as err:
             raise ValueError(
                 f"Invalid file encoding: {err}"
-            ) from err
-
-        except OSError as err:
-            raise ValueError(
-                f"Cannot read file: {err}"
             ) from err
 
         return self.evaluate(results, dataset)

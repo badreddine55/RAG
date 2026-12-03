@@ -1,8 +1,16 @@
-"""Entry point: uv run python -m src <command> [options]."""
+"""Expose the RAG command-line interface."""
 
 import fire
 
+from .errors import handle_errors
 from .rag import RAG
 
-if __name__ == "__main__":
+
+@handle_errors
+def main() -> None:
+    """Start the Python Fire command-line interface."""
     fire.Fire(RAG)
+
+
+if __name__ == "__main__":
+    main()
