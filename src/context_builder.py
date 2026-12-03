@@ -9,18 +9,31 @@ class ContextBuilder:
     """Extract and organize retrieved source content."""
 
     def __init__(self, corpus_root: str) -> None:
-        """Initialize the corpus directory."""
+        """Initialize and validate the corpus directory."""
         self.corpus_root = Path(corpus_root).resolve()
 
+        self.corpus_root.stat()
+
+        if not self.corpus_root.is_dir():
+            raise NotADirectoryError(
+                f"Invalid corpus directory: {self.corpus_root}"
+            )
+
     def _read_file(self, file_path: str) -> str:
-        """Read a file safely from the corpus directory."""
+        """Read a file located inside the corpus."""
         path = Path(file_path).resolve()
 
         if not path.is_relative_to(self.corpus_root):
-            raise ValueError(f"File outside corpus: {file_path}")
+            raise ValueError(
+                f"File outside corpus: {file_path}"
+            )
+
+        path.stat()
 
         if not path.is_file():
-            raise FileNotFoundError(f"Invalid file: {file_path}")
+            raise ValueError(
+                f"Not a regular source file: {file_path}"
+            )
 
         return path.read_text(
             encoding="utf-8",
@@ -28,14 +41,22 @@ class ContextBuilder:
         )
 
     def _extract_source(self, source: MinimalSource) -> str:
-        """Extract the original content of a retrieved source."""
+        """Extract and validate a retrieved character range."""
         content = self._read_file(source.file_path)
 
         start = source.first_character_index
         end = source.last_character_index
 
         if not 0 <= start < end <= len(content):
-            raise ValueError("Invalid source character indices")
+            raise ValueError(
+                f"Invalid character range in {source.file_path}: "
+                f"[{start}:{end}]"
+            )
+
+        if end - start > 2000:
+            raise ValueError(
+                f"Source exceeds 2000 characters: {source.file_path}"
+            )
 
         return content[start:end]
 

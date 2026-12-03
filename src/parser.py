@@ -1,16 +1,14 @@
 """Discover source files for the RAG indexing pipeline."""
 
+import os
 from pathlib import Path
 
 
-class Parccer:
+class Parser:
     """Discover Python code and documentation files."""
 
     def __init__(self) -> None:
         """Initialize supported extensions and ignored directories."""
-        self.code_files: list[str] = []
-        self.doc_files: list[str] = []
-
         self.code_ext = {".py"}
         self.doc_ext = {".md", ".txt", ".rst"}
 
@@ -21,6 +19,11 @@ class Parccer:
             "node_modules",
         }
 
+    @staticmethod
+    def _handle_walk_error(error: OSError) -> None:
+        """Propagate errors encountered during directory traversal."""
+        raise error
+
     def load_files(
         self,
         root: str | Path,
@@ -28,27 +31,37 @@ class Parccer:
         """Return sorted code and documentation paths."""
         root_path = Path(root)
 
+        root_path.stat()
+
         if not root_path.is_dir():
-            raise FileNotFoundError(
+            raise NotADirectoryError(
                 f"Not a directory: {root_path}"
             )
 
-        self.code_files.clear()
-        self.doc_files.clear()
+        code_files: list[str] = []
+        doc_files: list[str] = []
 
-        for path in sorted(root_path.rglob("*")):
-            if not path.is_file():
-                continue
+        for directory, dirs, files in os.walk(
+            root_path,
+            onerror=self._handle_walk_error,
+        ):
+            dirs[:] = [
+                name for name in dirs
+                if name not in self.ignored_dirs
+            ]
 
-            if self.ignored_dirs.intersection(path.parts):
-                continue
+            for filename in files:
+                path = Path(directory) / filename
 
-            suffix = path.suffix.lower()
+                if not path.is_file():
+                    continue
 
-            if suffix in self.code_ext:
-                self.code_files.append(path.as_posix())
+                suffix = path.suffix.lower()
 
-            elif suffix in self.doc_ext:
-                self.doc_files.append(path.as_posix())
+                if suffix in self.code_ext:
+                    code_files.append(path.as_posix())
 
-        return self.code_files.copy(), self.doc_files.copy()
+                elif suffix in self.doc_ext:
+                    doc_files.append(path.as_posix())
+
+        return sorted(code_files), sorted(doc_files)

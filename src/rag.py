@@ -1,22 +1,26 @@
-"""Coordinate indexing, retrieval and evaluation workflows."""
+"""Coordinate indexing, retrieval and generation workflows."""
 
 import sys
-
 from pathlib import Path
 
 from langchain_core.documents import Document
 from tqdm import tqdm
 
+from .chunker import Chunker
+from .context_builder import ContextBuilder
 from .dataset_loader import DatasetLoader
+from .errors import handle_errors
 from .evaluator import Evaluator
 from .indexer import Indexer
-from .models import Chunk
-from .parccer import Parccer
+from .parser import Parser
 from .retriever import Retriever
-from .errors import handle_errors
-from .context_builder import ContextBuilder
-from .generator import Generator
-from .schemas import MinimalAnswer, UnansweredQuestion, StudentSearchResults, StudentSearchResultsAndAnswer
+from .schemas import (
+    MinimalAnswer,
+    StudentSearchResults,
+    StudentSearchResultsAndAnswer,
+    UnansweredQuestion,
+)
+
 
 class RAG:
     """Coordinate the RAG pipeline components."""
@@ -38,18 +42,29 @@ class RAG:
             if Path(path).stat().st_size > 0
         ]
 
+    @staticmethod
+    def _validate_k(k: int) -> None:
+        """Validate the requested retrieval depth."""
+        if type(k) is not int or k <= 0:
+            raise ValueError(
+                "k must be a positive integer"
+            )
+
     @handle_errors
     def index(
         self,
         max_chunk_size: int = 2000,
     ) -> None:
-        """Index new and modified files."""
-        if not 0 < max_chunk_size <= 2000:
+        """Index new and modified corpus files."""
+        if (
+            type(max_chunk_size) is not int
+            or not 0 < max_chunk_size <= 2000
+        ):
             raise ValueError(
                 "max_chunk_size must be between 1 and 2000"
             )
 
-        code_paths, doc_paths = Parccer().load_files(
+        code_paths, doc_paths = Parser().load_files(
             self.directory
         )
 
@@ -58,8 +73,7 @@ class RAG:
 
         all_paths = code_paths + doc_paths
 
-        chunker = Chunk(
-            directory=self.directory,
+        chunker = Chunker(
             max_chunk_size=max_chunk_size,
         )
 
@@ -93,9 +107,7 @@ class RAG:
             desc="Chunking",
             unit="file",
         ):
-            file_chunks = chunker.chunk_file(path)
-
-            chunks[path] = file_chunks
+            chunks[path] = chunker.chunk_file(path)
 
         for path, file_chunks in tqdm(
             chunks.items(),
@@ -136,7 +148,7 @@ class RAG:
             retriever.load_chunks()
 
         except FileNotFoundError as err:
-            raise ValueError(
+            raise FileNotFoundError(
                 f"Index not found: {self.index_path}. "
                 "Run index first."
             ) from err
@@ -152,17 +164,22 @@ class RAG:
         k: int = 5,
     ) -> None:
         """Print the top-k sources for one question."""
+        self._validate_k(k)
+
         query = str(query)
 
         if not query.strip():
-            raise ValueError("The question must not be empty")
-
-        if k <= 0:
-            raise ValueError("k must be a positive integer")
+            raise ValueError("Question must not be empty")
 
         retriever = self._load_retriever()
 
-        for source in retriever.search_sources(query, k):
+        sources = retriever.search_sources(query, k)
+
+        if not sources:
+            print("No matching sources found.")
+            return
+
+        for source in sources:
             print(
                 f"{source.file_path} "
                 f"[{source.first_character_index}:"
@@ -177,6 +194,8 @@ class RAG:
         save_directory: str = "data/output/search_results",
     ) -> None:
         """Search a dataset and save its retrieval results."""
+        self._validate_k(k)
+
         dataset = DatasetLoader.load_dataset(dataset_path)
 
         retriever = self._load_retriever()
@@ -207,24 +226,45 @@ class RAG:
             print(f"Recall@{k}: {value:.3f}")
 
     @handle_errors
-    def answer(self, query: str, k: int = 5) -> None:
-        """Generate an answer using the top-k retrieved sources."""
-        if not query.strip():
-            raise ValueError("Query must not be empty")
+    def answer(
+        self,
+        query: str,
+        k: int = 5,
+    ) -> None:
+        """Generate an answer using retrieved sources."""
+        self._validate_k(k)
 
-        if k <= 0:
-            raise ValueError("k must be greater than zero")
+        query = str(query)
+
+        if not query.strip():
+            raise ValueError("Question must not be empty")
 
         question = UnansweredQuestion(question=query)
 
         retriever = self._load_retriever()
-        sources = retriever.search_sources(question.question, k=k)
 
-        builder = ContextBuilder(self.directory)
-        context = builder.build_context(sources)
+        sources = retriever.search_sources(
+            question.question,
+            k=k,
+        )
 
-        generator = Generator()
-        answer = generator.generate(question.question, context)
+        if not sources:
+            answer = (
+                "Insufficient context to answer the question."
+            )
+
+        else:
+            from .generator import Generator
+
+            builder = ContextBuilder(self.directory)
+            context = builder.build_context(sources)
+
+            generator = Generator()
+
+            answer = generator.generate(
+                question.question,
+                context,
+            )
 
         result = MinimalAnswer(
             question_id=question.question_id,
@@ -234,6 +274,7 @@ class RAG:
         )
 
         print(result.model_dump_json(indent=4))
+
     @handle_errors
     def answer_dataset(
         self,
@@ -243,17 +284,27 @@ class RAG:
         """Generate answers for a dataset of retrieved sources."""
         input_path = Path(student_search_results_path)
 
-        if not input_path.is_file():
-            raise FileNotFoundError(
-                f"Search results not found: {input_path}"
-            )
-
         search_results = StudentSearchResults.model_validate_json(
             input_path.read_text(encoding="utf-8")
         )
 
+        output_directory = Path(save_directory)
+        output_path = output_directory / input_path.name
+
+        if output_path.resolve() == input_path.resolve():
+            raise ValueError(
+                "Output must not overwrite the input file"
+            )
+
+        output_directory.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        from .generator import Generator
+
         builder = ContextBuilder(self.directory)
-        generator = Generator()
+        generator: Generator | None = None
 
         answers: list[MinimalAnswer] = []
 
@@ -262,14 +313,26 @@ class RAG:
             desc="Generating answers",
             unit="question",
         ):
-            context = builder.build_context(
-                result.retrieved_sources
-            )
+            if not result.question.strip():
+                answer = "The question is empty."
 
-            answer = generator.generate(
-                result.question,
-                context,
-            )
+            elif not result.retrieved_sources:
+                answer = (
+                    "Insufficient context to answer the question."
+                )
+
+            else:
+                context = builder.build_context(
+                    result.retrieved_sources
+                )
+
+                if generator is None:
+                    generator = Generator()
+
+                answer = generator.generate(
+                    result.question,
+                    context,
+                )
 
             answers.append(
                 MinimalAnswer(
@@ -284,11 +347,6 @@ class RAG:
             search_results=answers,
             k=search_results.k,
         )
-
-        output_directory = Path(save_directory)
-        output_directory.mkdir(parents=True, exist_ok=True)
-
-        output_path = output_directory / input_path.name
 
         output_path.write_text(
             final_results.model_dump_json(indent=4),

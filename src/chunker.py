@@ -1,6 +1,5 @@
 """Split source files into indexed text and code chunks."""
 
-from collections import defaultdict
 from pathlib import Path
 
 from langchain_core.documents import Document
@@ -10,23 +9,21 @@ from langchain_text_splitters import (
 )
 
 
-class Chunk:
-    """Create code and documentation chunks with source metadata."""
+class Chunker:
+    """Create code and documentation chunks."""
 
     def __init__(
         self,
-        directory: str = "",
         max_chunk_size: int = 2000,
     ) -> None:
         """Initialize the code and documentation splitters."""
-        if max_chunk_size <= 0:
-            raise ValueError("max_chunk_size must be positive")
-
-        self.directory = directory
-        self._max_chunk_size = max_chunk_size
+        if not 0 < max_chunk_size <= 2000:
+            raise ValueError(
+                "max_chunk_size must be between 1 and 2000"
+            )
 
         self.splitter_md = RecursiveCharacterTextSplitter(
-            chunk_size=self._max_chunk_size,
+            chunk_size=max_chunk_size,
             chunk_overlap=0,
             separators=["\n# ", ".\n", "\n", " ", ""],
             add_start_index=True,
@@ -35,35 +32,32 @@ class Chunk:
         self.splitter_code = (
             RecursiveCharacterTextSplitter.from_language(
                 language=Language.PYTHON,
-                chunk_size=self._max_chunk_size,
+                chunk_size=max_chunk_size,
                 chunk_overlap=0,
                 add_start_index=True,
             )
         )
 
     @staticmethod
-    def safe_read(path: Path) -> str | None:
-        """Read a UTF-8 file or return None on an I/O error."""
-        try:
-            return path.read_text(
-                encoding="utf-8",
-                errors="ignore",
-            )
-        except OSError:
-            return None
+    def read_file(path: Path) -> str:
+        """Read a UTF-8 source file."""
+        return path.read_text(
+            encoding="utf-8",
+            errors="ignore",
+        )
 
     def load_documents(
         self,
         paths: list[str],
     ) -> list[Document]:
-        """Load non-empty files with their source metadata."""
+        """Load non-empty files with source metadata."""
         documents: list[Document] = []
 
         for file_path in paths:
             path = Path(file_path)
-            page_content = self.safe_read(path)
+            page_content = self.read_file(path)
 
-            if not page_content or not page_content.strip():
+            if not page_content.strip():
                 continue
 
             documents.append(
@@ -90,32 +84,11 @@ class Chunk:
         self,
         documents: list[Document],
     ) -> list[Document]:
-        """Split Markdown and text documents into chunks."""
+        """Split documentation into text chunks."""
         return self.splitter_md.split_documents(documents)
 
-    def chunk_all(
-        self,
-        code_paths: list[str],
-        doc_paths: list[str],
-    ) -> dict[str, list[Document]]:
-        """Process and group all chunks by source file."""
-        code_chunks = self.chunk_code(
-            self.load_documents(code_paths)
-        )
-
-        doc_chunks = self.chunk_docs(
-            self.load_documents(doc_paths)
-        )
-
-        grouped: dict[str, list[Document]] = defaultdict(list)
-
-        for chunk in code_chunks + doc_chunks:
-            grouped[chunk.metadata["source"]].append(chunk)
-
-        return dict(grouped)
-
     def chunk_file(self, path: str) -> list[Document]:
-        """Split a single file according to its extension."""
+        """Split one file according to its extension."""
         documents = self.load_documents([path])
 
         if not documents:
@@ -125,10 +98,3 @@ class Chunk:
             return self.chunk_code(documents)
 
         return self.chunk_docs(documents)
-
-    def get_chunk_count(
-        self,
-        chunks: list[Document],
-    ) -> int:
-        """Return the total number of chunks."""
-        return len(chunks)

@@ -1,13 +1,12 @@
-"""Pydantic data models exchanged between the RAG stages."""
+"""Define Pydantic models for the RAG pipeline."""
 
 import uuid
-from typing import List
 
 from pydantic import BaseModel, Field
 
 
 class MinimalSource(BaseModel):
-    """A source location in the corpus."""
+    """Represent a source location in the original corpus."""
 
     file_path: str
     first_character_index: int
@@ -15,48 +14,53 @@ class MinimalSource(BaseModel):
 
 
 class UnansweredQuestion(BaseModel):
-    """A question without an answer."""
+    """Represent a question without ground-truth answers."""
 
-    question_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    question_id: str = Field(
+        default_factory=lambda: str(uuid.uuid4())
+    )
+
     question: str
 
 
 class AnsweredQuestion(UnansweredQuestion):
-    """A question with its correct sources and answer."""
+    """Represent a question with ground-truth sources and answer."""
 
-    sources: List[MinimalSource]
+    sources: list[MinimalSource]
     answer: str
 
 
 class RagDataset(BaseModel):
-    """A dataset of RAG questions."""
+    """Represent a dataset of RAG questions."""
 
-    rag_questions: List[AnsweredQuestion | UnansweredQuestion]
+    rag_questions: list[
+        AnsweredQuestion | UnansweredQuestion
+    ]
 
 
 class MinimalSearchResults(BaseModel):
-    """Retrieved sources for one question."""
+    """Represent retrieved sources for one question."""
 
     question_id: str
     question: str
-    retrieved_sources: List[MinimalSource]
+    retrieved_sources: list[MinimalSource]
 
 
 class MinimalAnswer(MinimalSearchResults):
-    """Retrieved sources plus a generated answer."""
+    """Represent retrieved sources and a generated answer."""
 
     answer: str
 
 
 class StudentSearchResults(BaseModel):
-    """Retrieval results for a whole dataset."""
+    """Represent retrieval results for a complete dataset."""
 
-    search_results: List[MinimalSearchResults]
-    k: int
+    search_results: list[MinimalSearchResults]
+    k: int = Field(gt=0)
 
 
 class StudentSearchResultsAndAnswer(BaseModel):
-    """Generated answers for a whole dataset."""
+    """Represent generated answers for a complete dataset."""
 
-    search_results: List[MinimalAnswer]
-    k: int
+    search_results: list[MinimalAnswer]
+    k: int = Field(gt=0)

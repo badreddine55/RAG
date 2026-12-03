@@ -1,17 +1,16 @@
-"""Manage the persistent index manifest for the RAG pipeline."""
+"""Manage the persistent index for the RAG pipeline."""
 
 import hashlib
 import json
 import os
 import tempfile
-
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from langchain_core.documents import Document
 
-from .tokenizer import Tokenize
+from .tokenizer import Tokenizer
 
 
 class Indexer:
@@ -25,9 +24,9 @@ class Indexer:
         doc_overlap: int = 0,
     ) -> None:
         """Initialize the indexer and load the saved index."""
-        if max_chunk_size <= 0:
+        if not 0 < max_chunk_size <= 2000:
             raise ValueError(
-                "max_chunk_size must be greater than zero"
+                "max_chunk_size must be between 1 and 2000"
             )
 
         if not 0 <= code_overlap < max_chunk_size:
@@ -52,46 +51,46 @@ class Indexer:
         }
 
         self.index = self.load_index()
-        self.tokenizer = Tokenize()
+        self.tokenizer = Tokenizer()
 
     def load_index(self) -> dict[str, Any]:
         """Load and validate the saved index."""
-        if not self.index_path.is_file():
-            if self.index_path.exists():
-                raise ValueError(
-                    f"Index path is not a file: {self.index_path}"
-                )
-
-            return deepcopy(self._default_index)
-
         try:
             with self.index_path.open(
                 "r", encoding="utf-8"
             ) as file:
                 data = json.load(file)
 
+        except FileNotFoundError:
+            return deepcopy(self._default_index)
+
         except json.JSONDecodeError as err:
             raise ValueError(
-                f"Invalid JSON in {self.index_path}: {err}"
+                f"Invalid index JSON: {self.index_path}"
             ) from err
 
-        except UnicodeError as err:
+        except UnicodeDecodeError as err:
             raise ValueError(
-                f"Invalid encoding in {self.index_path}: {err}"
-            ) from err
-
-        except OSError as err:
-            raise OSError(
-                f"Cannot read index {self.index_path}: {err}"
+                f"Invalid index encoding: {self.index_path}"
             ) from err
 
         if not isinstance(data, dict):
             raise ValueError("Index must be a dictionary")
 
-        if not isinstance(data.get("config"), dict):
+        self._validate_index(data)
+
+        return data
+
+    @staticmethod
+    def _validate_index(data: dict[str, Any]) -> None:
+        """Validate the index configuration and file entries."""
+        config = data.get("config")
+        files = data.get("files")
+
+        if not isinstance(config, dict):
             raise ValueError("Missing or invalid index config")
 
-        if not isinstance(data.get("files"), dict):
+        if not isinstance(files, dict):
             raise ValueError("Missing or invalid index files")
 
         required_config = (
@@ -101,42 +100,43 @@ class Indexer:
         )
 
         for key in required_config:
-            value = data["config"].get(key)
-
-            if type(value) is not int:
+            if type(config.get(key)) is not int:
                 raise ValueError(
                     f"Invalid configuration value: {key}"
                 )
 
-        saved_config = data["config"]
-        size = saved_config["max_chunk_size"]
+        size = config["max_chunk_size"]
 
-        if size <= 0:
-            raise ValueError(
-                "Saved max_chunk_size must be positive"
-            )
+        if not 0 < size <= 2000:
+            raise ValueError("Invalid saved max_chunk_size")
 
         for key in ("code_overlap", "doc_overlap"):
-            value = saved_config[key]
-
-            if not 0 <= value < size:
+            if not 0 <= config[key] < size:
                 raise ValueError(
                     f"Invalid saved configuration: {key}"
                 )
 
-        for path, info in data["files"].items():
+        for path, info in files.items():
             if not isinstance(path, str):
-                raise ValueError("File keys must be strings")
+                raise ValueError("Invalid index file path")
 
             if not isinstance(info, dict):
                 raise ValueError(
                     f"Invalid file information: {path}"
                 )
 
-        return data
+            if type(info.get("mtime_ns")) is not int:
+                raise ValueError(
+                    f"Invalid file timestamp: {path}"
+                )
+
+            if not isinstance(info.get("chunks"), list):
+                raise ValueError(
+                    f"Invalid file chunks: {path}"
+                )
 
     def save_index(self) -> None:
-        """Save the index atomically to prevent corrupted files."""
+        """Save the index atomically."""
         temp_path: Path | None = None
 
         try:
@@ -157,16 +157,12 @@ class Indexer:
 
             os.replace(temp_path, self.index_path)
 
-        except (OSError, TypeError, ValueError) as err:
-            raise OSError(
-                f"Cannot save index: {err}"
-            ) from err
-
         finally:
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
 
-    def file_hash(self, path: str) -> str:
+    @staticmethod
+    def file_hash(path: str) -> str:
         """Calculate the SHA-256 hash of a source file."""
         sha256 = hashlib.sha256()
 
@@ -184,10 +180,7 @@ class Indexer:
 
     def reset_index(self) -> None:
         """Reset the index using the current configuration."""
-        self.index = {
-            "config": deepcopy(self.current_config),
-            "files": {},
-        }
+        self.index = deepcopy(self._default_index)
 
     def update_file(
         self,
@@ -232,52 +225,44 @@ class Indexer:
         paths: list[str],
     ) -> dict[str, list[str]]:
         """Detect new, modified, deleted and unchanged files."""
-        new_files_paths: list[str] = []
-        modified_file_paths: list[str] = []
-        deleted_file_paths: list[str] = []
-        unchanged_file_paths: list[str] = []
+        new_files: list[str] = []
+        modified_files: list[str] = []
+        deleted_files: list[str] = []
+        unchanged_files: list[str] = []
 
         indexed_files = self.index["files"]
         current_paths = set(paths)
 
-        for path_file in current_paths:
-            if path_file not in indexed_files:
-                new_files_paths.append(path_file)
+        for path in current_paths:
+            if path not in indexed_files:
+                new_files.append(path)
                 continue
 
-            try:
-                current_mtime = Path(
-                    path_file
-                ).stat().st_mtime_ns
+            current_mtime = Path(path).stat().st_mtime_ns
 
-            except OSError as err:
-                raise OSError(
-                    f"Cannot check file {path_file}: {err}"
-                ) from err
-
-            old_data = indexed_files[path_file]
+            old_data = indexed_files[path]
             saved_mtime = old_data["mtime_ns"]
 
             if current_mtime == saved_mtime:
-                unchanged_file_paths.append(path_file)
+                unchanged_files.append(path)
                 continue
 
-            current_hash = self.file_hash(path_file)
+            current_hash = self.file_hash(path)
 
             if current_hash == old_data.get("sha256"):
                 old_data["mtime_ns"] = current_mtime
-                unchanged_file_paths.append(path_file)
+                unchanged_files.append(path)
 
             else:
-                modified_file_paths.append(path_file)
+                modified_files.append(path)
 
-        for path_file in indexed_files:
-            if path_file not in current_paths:
-                deleted_file_paths.append(path_file)
+        for path in indexed_files:
+            if path not in current_paths:
+                deleted_files.append(path)
 
         return {
-            "new": sorted(new_files_paths),
-            "modified": sorted(modified_file_paths),
-            "deleted": sorted(deleted_file_paths),
-            "unchanged": sorted(unchanged_file_paths),
+            "new": sorted(new_files),
+            "modified": sorted(modified_files),
+            "deleted": sorted(deleted_files),
+            "unchanged": sorted(unchanged_files),
         }
