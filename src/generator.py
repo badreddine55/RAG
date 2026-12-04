@@ -37,10 +37,15 @@ class Generator:
             {
                 "role": "system",
                 "content": (
-                    "You answer questions about vLLM using only the "
-                    "provided context. Be concise and keep exact "
-                    "technical names. If the answer is not in the "
-                    "context, say 'I don't know'."
+                    "You are a technical assistant specialized in vLLM.\n"
+                    "Answer the question using only the provided context.\n"
+                    "Identify the most relevant information before answering.\n"
+                    "Explain the concept, its purpose, and how it works "
+                    "when supported by the context.\n"
+                    "Preserve exact technical names and identifiers.\n"
+                    "Do not invent information.\n"
+                    "If the context is insufficient, say so.\n"
+                    "Provide a clear, concise, and technically accurate answer."
                 ),
             },
             {
