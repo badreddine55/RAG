@@ -5,7 +5,7 @@ from pathlib import Path
 
 from langchain_core.documents import Document
 from tqdm import tqdm
-
+from .generator import Generator
 from .chunker import Chunker
 from .context_builder import ContextBuilder
 from .dataset_loader import DatasetLoader
@@ -357,3 +357,18 @@ class RAG:
             f"Saved student_search_results_and_answer "
             f"to {output_path}"
         )
+
+    def test(self):
+        context = (
+            "PagedAttention is an attention algorithm inspired by "
+            "virtual memory paging. It stores the KV cache in "
+            "non-contiguous memory blocks to reduce memory "
+            "fragmentation and improve inference throughput."
+        )
+
+        generator = Generator()
+
+        print(generator.generate(
+            "What is PagedAttention?",
+            context,
+        ))
