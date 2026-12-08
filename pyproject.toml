@@ -7,6 +7,7 @@ requires-python = ">=3.10"
 
 dependencies = [
     "accelerate>=1.15.0",
+    "fastapi>=0.162.5",
     "fire",
     "langchain-core",
     "langchain-text-splitters",
@@ -14,6 +15,7 @@ dependencies = [
     "torch>=2.14.1",
     "tqdm",
     "transformers>=4.51.0",
+    "uvicorn>=0.54.0",
 ]
 
 [dependency-groups]

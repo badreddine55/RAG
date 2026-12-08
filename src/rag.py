@@ -1,11 +1,14 @@
 """Coordinate indexing, retrieval and generation workflows."""
 
+import hashlib
+import json
 import sys
 from pathlib import Path
 
 from langchain_core.documents import Document
 from tqdm import tqdm
-from .generator import Generator
+
+from .cache import Cache
 from .chunker import Chunker
 from .context_builder import ContextBuilder
 from .dataset_loader import DatasetLoader
@@ -16,6 +19,8 @@ from .parser import Parser
 from .retriever import Retriever
 from .schemas import (
     MinimalAnswer,
+    MinimalSearchResults,
+    MinimalSource,
     StudentSearchResults,
     StudentSearchResultsAndAnswer,
     UnansweredQuestion,
@@ -157,13 +162,28 @@ class RAG:
 
         return retriever
 
-    @handle_errors
-    def search(
+    def _search_sources(
+        self,
+        query: str,
+        k: int,
+        cache: Cache,
+    ) -> list[MinimalSource]:
+        """Retrieve sources or reuse cached results."""
+        sources = cache.get_query(query, k)
+
+        if sources is None:
+            retriever = self._load_retriever()
+            sources = retriever.search_sources(query, k)
+            cache.save_query(query, k, sources)
+
+        return sources
+
+    def search_data(
         self,
         query: str,
         k: int = 5,
-    ) -> None:
-        """Print the top-k sources for one question."""
+    ) -> list[MinimalSource]:
+        """Return the top-k sources for one question."""
         self._validate_k(k)
 
         query = str(query)
@@ -171,9 +191,18 @@ class RAG:
         if not query.strip():
             raise ValueError("Question must not be empty")
 
-        retriever = self._load_retriever()
+        cache = Cache(index_path=self.index_path)
 
-        sources = retriever.search_sources(query, k)
+        return self._search_sources(query, k, cache)
+
+    @handle_errors
+    def search(
+        self,
+        query: str,
+        k: int = 5,
+    ) -> None:
+        """Print the top-k sources for one question."""
+        sources = self.search_data(query, k)
 
         if not sources:
             print("No matching sources found.")
@@ -193,22 +222,76 @@ class RAG:
         k: int = 10,
         save_directory: str = "data/output/search_results",
     ) -> None:
-        """Search a dataset and save its retrieval results."""
+        """Search a dataset using cached or retrieved sources."""
         self._validate_k(k)
 
         dataset = DatasetLoader.load_dataset(dataset_path)
 
-        retriever = self._load_retriever()
+        cache = Cache(index_path=self.index_path)
+        retriever = None
 
-        results = retriever.search_all(dataset, k)
+        results: list[MinimalSearchResults] = []
 
-        output = retriever.save(
-            results,
-            dataset_path,
-            save_directory,
+        for question in tqdm(
+            dataset.rag_questions,
+            desc="Searching dataset",
+            unit="question",
+        ):
+            sources = cache.get_query(question.question, k)
+
+            if sources is None:
+                if not question.question.strip():
+                    sources = []
+
+                else:
+                    if retriever is None:
+                        retriever = self._load_retriever()
+
+                    sources = retriever.search_sources(
+                        question.question,
+                        k,
+                    )
+
+                cache.save_query(
+                    question.question,
+                    k,
+                    sources,
+                    write=False,
+                )
+
+            results.append(
+                MinimalSearchResults(
+                    question_id=question.question_id,
+                    question=question.question,
+                    retrieved_sources=sources,
+                )
+            )
+
+        cache.save()
+
+        final_results = StudentSearchResults(
+            search_results=results,
+            k=k,
         )
 
-        print(f"Saved student_search_results to {output}")
+        output_directory = Path(save_directory)
+
+        output_directory.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        output_path = output_directory / Path(dataset_path).name
+
+        if output_path.resolve() == Path(dataset_path).resolve():
+            raise ValueError("Output must not overwrite the input file")
+
+        output_path.write_text(
+            final_results.model_dump_json(indent=4),
+            encoding="utf-8",
+        )
+
+        print(f"Saved student_search_results to {output_path}")
 
     @handle_errors
     def evaluate(
@@ -225,13 +308,12 @@ class RAG:
         for k, value in scores.items():
             print(f"Recall@{k}: {value:.3f}")
 
-    @handle_errors
-    def answer(
+    def answer_data(
         self,
         query: str,
         k: int = 5,
-    ) -> None:
-        """Generate an answer using retrieved sources."""
+    ) -> MinimalAnswer:
+        """Return an answer using cached or retrieved sources."""
         self._validate_k(k)
 
         query = str(query)
@@ -241,38 +323,48 @@ class RAG:
 
         question = UnansweredQuestion(question=query)
 
-        retriever = self._load_retriever()
+        cache = Cache(index_path=self.index_path)
+        sources = self._search_sources(query, k, cache)
 
-        sources = retriever.search_sources(
-            question.question,
-            k=k,
-        )
+        answer_config = "Qwen/Qwen3-0.6B|prompt_v1"
+        answer = cache.get_answer(query, k, answer_config)
 
-        if not sources:
-            answer = (
-                "Insufficient context to answer the question."
-            )
+        if answer is None:
+            if not sources:
+                answer = (
+                    "Insufficient context to answer the question."
+                )
 
-        else:
-            from .generator import Generator
+            else:
+                from .generator import Generator
 
-            builder = ContextBuilder(self.directory)
-            context = builder.build_context(sources)
+                builder = ContextBuilder(self.directory)
+                context = builder.build_context(sources)
 
-            generator = Generator()
+                generator = Generator()
 
-            answer = generator.generate(
-                question.question,
-                context,
-            )
+                answer = generator.generate(
+                    question.question,
+                    context,
+                )
 
-        result = MinimalAnswer(
+            cache.save_answer(query, k, answer, answer_config)
+
+        return MinimalAnswer(
             question_id=question.question_id,
             question=question.question,
             retrieved_sources=sources,
             answer=answer,
         )
 
+    @handle_errors
+    def answer(
+        self,
+        query: str,
+        k: int = 5,
+    ) -> None:
+        """Generate and print an answer as JSON."""
+        result = self.answer_data(query, k)
         print(result.model_dump_json(indent=4))
 
     @handle_errors
@@ -281,7 +373,7 @@ class RAG:
         student_search_results_path: str,
         save_directory: str,
     ) -> None:
-        """Generate answers for a dataset of retrieved sources."""
+        """Generate answers using provided sources and cached answers."""
         input_path = Path(student_search_results_path)
 
         search_results = StudentSearchResults.model_validate_json(
@@ -303,8 +395,13 @@ class RAG:
 
         from .generator import Generator
 
+        cache = Cache(index_path=self.index_path)
+
         builder = ContextBuilder(self.directory)
         generator: Generator | None = None
+
+        answer_config = "Qwen/Qwen3-0.6B|prompt_v1"
+        k = search_results.k
 
         answers: list[MinimalAnswer] = []
 
@@ -313,26 +410,60 @@ class RAG:
             desc="Generating answers",
             unit="question",
         ):
-            if not result.question.strip():
+            query = result.question
+            sources = result.retrieved_sources
+
+            if not query.strip():
                 answer = "The question is empty."
 
-            elif not result.retrieved_sources:
+            elif not sources:
                 answer = (
                     "Insufficient context to answer the question."
                 )
 
             else:
-                context = builder.build_context(
-                    result.retrieved_sources
+                cache_query = query
+
+                if cache.get_query(query, k) != sources:
+                    source_data = json.dumps(
+                        [source.model_dump() for source in sources],
+                        sort_keys=True,
+                    )
+
+                    fingerprint = hashlib.sha256(
+                        source_data.encode("utf-8")
+                    ).hexdigest()
+
+                    cache_query = f"dataset:{fingerprint}:{query}"
+
+                answer = cache.get_answer(
+                    cache_query,
+                    k,
+                    answer_config,
                 )
 
-                if generator is None:
-                    generator = Generator()
+                if answer is None:
+                    context = builder.build_context(sources)
 
-                answer = generator.generate(
-                    result.question,
-                    context,
-                )
+                    if generator is None:
+                        generator = Generator()
+
+                    answer = generator.generate(query, context)
+
+                    cache.save_query(
+                        cache_query,
+                        k,
+                        sources,
+                        write=False,
+                    )
+
+                    cache.save_answer(
+                        cache_query,
+                        k,
+                        answer,
+                        answer_config,
+                        write=False,
+                    )
 
             answers.append(
                 MinimalAnswer(
@@ -342,6 +473,8 @@ class RAG:
                     answer=answer,
                 )
             )
+
+        cache.save()
 
         final_results = StudentSearchResultsAndAnswer(
             search_results=answers,
@@ -358,17 +491,3 @@ class RAG:
             f"to {output_path}"
         )
 
-    def test(self):
-        context = (
-            "PagedAttention is an attention algorithm inspired by "
-            "virtual memory paging. It stores the KV cache in "
-            "non-contiguous memory blocks to reduce memory "
-            "fragmentation and improve inference throughput."
-        )
-
-        generator = Generator()
-
-        print(generator.generate(
-            "What is PagedAttention?",
-            context,
-        ))

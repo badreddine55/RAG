@@ -1,21 +1,19 @@
-"""Persistent cache of search results, tied to the current index."""
+"""Persistent cache of search results and answers."""
 
 import hashlib
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from .schemas import MinimalSource
 
-CACHE_VERSION = 1
+
 MAX_ENTRIES = 1000
 
 
 class Cache:
-    """Store retrieved sources on disk and reuse them for repeats."""
+    """Store retrieved sources and answers for repeated queries."""
 
     def __init__(
         self,
@@ -24,31 +22,34 @@ class Cache:
         k1: float = 1.2,
         b: float = 1.0,
     ) -> None:
-        """Compute the cache identity and load any valid saved cache."""
+        """Initialize and load the cache."""
         self.index_path = Path(index_path)
         self.query_cache_path = Path(query_cache_path)
 
         self.meta: dict[str, Any] = {
-            "cache_version": CACHE_VERSION,
             "index_fingerprint": self._fingerprint(),
             "k1": k1,
             "b": b,
         }
-        self.queries: dict[str, list[dict[str, Any]]] = {}
+
+        self.queries: dict[str, dict[str, Any]] = {}
 
         self.load()
 
     def _fingerprint(self) -> str:
-        """Return the SHA-256 of the index file, or '' if unreadable."""
+        """Calculate the SHA-256 fingerprint of the index."""
         sha256 = hashlib.sha256()
 
         try:
             with self.index_path.open("rb") as file:
                 while True:
-                    block = file.read(64)
+                    block = file.read(64 * 1024)
+
                     if not block:
                         break
+
                     sha256.update(block)
+
         except OSError:
             return ""
 
@@ -56,11 +57,11 @@ class Cache:
 
     @staticmethod
     def _key(question: str, k: int) -> str:
-        """Build the cache key from a normalized question and k."""
-        return f"{' '.join(question.split()).lower()}|{k}"
+        """Build a cache key from the question and k."""
+        return f"{question}|{k}"
 
     def load(self) -> None:
-        """Load the saved cache; any problem simply means an empty cache."""
+        """Load cached queries if the metadata matches."""
         self.queries = {}
 
         if not self.meta["index_fingerprint"]:
@@ -71,6 +72,7 @@ class Cache:
                 "r", encoding="utf-8"
             ) as file:
                 data = json.load(file)
+
         except (OSError, ValueError):
             return
 
@@ -86,8 +88,9 @@ class Cache:
             self.queries = queries
 
     def save(self) -> None:
-        """Save the cache atomically; a failure never stops the program."""
-        temp_path: Path | None = None
+        """Save the cache to disk."""
+        if not self.meta["index_fingerprint"]:
+            return
 
         try:
             self.query_cache_path.parent.mkdir(
@@ -95,39 +98,42 @@ class Cache:
                 exist_ok=True,
             )
 
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.query_cache_path.parent,
-                delete=False,
+            with self.query_cache_path.open(
+                "w", encoding="utf-8"
             ) as file:
-                temp_path = Path(file.name)
                 json.dump(
-                    {"meta": self.meta, "queries": self.queries},
+                    {
+                        "meta": self.meta,
+                        "queries": self.queries,
+                    },
                     file,
                 )
 
-            os.replace(temp_path, self.query_cache_path)
-
         except (OSError, TypeError, ValueError) as err:
             print(f"Cache not saved: {err}", file=sys.stderr)
-
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
 
     def get_query(
         self,
         question: str,
         k: int,
     ) -> list[MinimalSource] | None:
-        """Return cached sources, or None on a miss."""
-        cached = self.queries.get(self._key(question, k))
+        """Return cached sources or None."""
+        entry = self.queries.get(self._key(question, k))
 
-        if cached is None:
+        if not isinstance(entry, dict):
+            return None
+
+        sources = entry.get("retrieved_sources")
+
+        if not isinstance(sources, list):
             return None
 
         try:
-            return [MinimalSource.model_validate(s) for s in cached]
+            return [
+                MinimalSource.model_validate(source)
+                for source in sources
+            ]
+
         except ValueError:
             return None
 
@@ -136,21 +142,93 @@ class Cache:
         question: str,
         k: int,
         sources: list[MinimalSource],
+        write: bool = True,
     ) -> None:
-        """Store the sources of a query (empty results are not cached)."""
-        if not sources:
+        """Cache retrieved sources."""
+        if not self.meta["index_fingerprint"]:
             return
 
         key = self._key(question, k)
-        self.queries.pop(key, None)
-        self.queries[key] = [s.model_dump() for s in sources]
+        serialized = [source.model_dump() for source in sources]
+
+        entry = self.queries.pop(key, None)
+
+        if (
+            isinstance(entry, dict)
+            and entry.get("retrieved_sources") == serialized
+        ):
+            self.queries[key] = entry
+
+        else:
+            self.queries[key] = {
+                "retrieved_sources": serialized,
+                "answer": None,
+                "answer_config": None,
+            }
 
         while len(self.queries) > MAX_ENTRIES:
             del self.queries[next(iter(self.queries))]
 
-        self.save()
+        if write:
+            self.save()
+
+    def get_answer(
+        self,
+        question: str,
+        k: int,
+        answer_config: str,
+    ) -> str | None:
+        """Return a cached answer with matching configuration."""
+        if self.get_query(question, k) is None:
+            return None
+
+        entry = self.queries.get(self._key(question, k))
+
+        if not isinstance(entry, dict):
+            return None
+
+        if entry.get("answer_config") != answer_config:
+            return None
+
+        answer = entry.get("answer")
+
+        if not isinstance(answer, str) or not answer.strip():
+            return None
+
+        return answer
+
+    def save_answer(
+        self,
+        question: str,
+        k: int,
+        answer: str,
+        answer_config: str,
+        write: bool = True,
+    ) -> None:
+        """Save an answer alongside its retrieved sources."""
+        if not self.meta["index_fingerprint"]:
+            return
+
+        if self.get_query(question, k) is None:
+            return
+
+        entry = self.queries.get(self._key(question, k))
+
+        if not isinstance(entry, dict) or not answer.strip():
+            return
+
+        entry["answer"] = answer
+        entry["answer_config"] = answer_config
+
+        if write:
+            self.save()
 
     def clear(self) -> None:
-        """Delete the cache file and forget all cached queries."""
+        """Clear the cache from memory and disk."""
         self.queries = {}
-        self.query_cache_path.unlink(missing_ok=True)
+
+        try:
+            self.query_cache_path.unlink(missing_ok=True)
+
+        except OSError as err:
+            print(f"Cache not cleared: {err}", file=sys.stderr)
