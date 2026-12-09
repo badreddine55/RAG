@@ -8,7 +8,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Environment
+# Environment and secrets
 .env
 .env.*
 !.env.example
@@ -22,10 +22,13 @@ data/raw/
 
 # External datasets
 datasets_public/
+datasets_private/
 
-# Model caches
+# Model files and caches
 .cache/
 models_cache/
+*.safetensors
+*.gguf
 
 # Temporary files
 *.tmp
@@ -34,3 +37,6 @@ models_cache/
 # Editors
 .vscode/
 .idea/
+
+# External evaluation tools
+moulinette/

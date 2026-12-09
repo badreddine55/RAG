@@ -22,7 +22,6 @@ dependencies = [
 dev = [
     "flake8",
     "mypy",
-    "pytest",
 ]
 
 [tool.uv]
@@ -38,8 +37,8 @@ check_untyped_defs = true
 exclude = [
     "^data/",
     "^datasets_public/",
+    "^datasets_private/",
     "^\\.venv/",
+    "^moulinette/",
 ]
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]

@@ -93,7 +93,7 @@ class RAG:
 
         if indexer.config_changed():
             print(
-                "Configuration changed. Rebuilding index...",
+                "Configuration changed. Rebuilding entire index...",
                 file=sys.stderr,
             )
 
@@ -101,29 +101,38 @@ class RAG:
             indexer.reset_index()
 
         else:
-            to_process = (
-                changes["new"] + changes["modified"]
-            )
+            to_process = changes["new"] + changes["modified"]
+
+            if not to_process and not changes["deleted"]:
+                print("Index is up to date.")
+
+            else:
+                print(
+                    f"Incremental indexing: {len(to_process)} "
+                    f"files to process, "
+                    f"{len(changes['deleted'])} to remove."
+                )
 
         chunks: dict[str, list[Document]] = {}
 
-        for path in tqdm(
-            to_process,
-            desc="Chunking",
-            unit="file",
-        ):
-            chunks[path] = chunker.chunk_file(path)
+        if to_process:
+            for path in tqdm(
+                to_process,
+                desc="Chunking",
+                unit="file",
+            ):
+                chunks[path] = chunker.chunk_file(path)
 
-        for path, file_chunks in tqdm(
-            chunks.items(),
-            desc="Indexing",
-            unit="file",
-        ):
-            if file_chunks:
-                indexer.update_file(path, file_chunks)
+            for path, file_chunks in tqdm(
+                chunks.items(),
+                desc="Indexing",
+                unit="file",
+            ):
+                if file_chunks:
+                    indexer.update_file(path, file_chunks)
 
-            else:
-                indexer.index["files"].pop(path, None)
+                else:
+                    indexer.index["files"].pop(path, None)
 
         for path in changes["deleted"]:
             indexer.index["files"].pop(path, None)
@@ -135,15 +144,16 @@ class RAG:
             for info in indexer.index["files"].values()
         )
 
-        print("New:", len(changes["new"]))
-        print("Modified:", len(changes["modified"]))
-        print("Deleted:", len(changes["deleted"]))
-        print("Unchanged:", len(changes["unchanged"]))
+        print("\nIndexing summary:")
+        print(f"  New:          {len(changes['new'])}")
+        print(f"  Modified:     {len(changes['modified'])}")
+        print(f"  Deleted:      {len(changes['deleted'])}")
+        print(f"  Unchanged:    {len(changes['unchanged'])}")
+        print(f"  Processed:    {len(to_process)}")
+        print(f"  Total files:  {len(indexer.index['files'])}")
+        print(f"  Total chunks: {total}")
 
-        print(
-            f"Ingestion complete! Indexed {total} chunks "
-            f"under {Path(self.index_path).parent}/"
-        )
+        print(f"\nIndex saved to {self.index_path}")
 
     def _load_retriever(self) -> Retriever:
         """Load the saved index and initialize BM25."""
@@ -410,6 +420,7 @@ class RAG:
             desc="Generating answers",
             unit="question",
         ):
+            answer: str | None
             query = result.question
             sources = result.retrieved_sources
 
@@ -490,4 +501,3 @@ class RAG:
             f"Saved student_search_results_and_answer "
             f"to {output_path}"
         )
-
