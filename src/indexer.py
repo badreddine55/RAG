@@ -176,7 +176,7 @@ class Indexer:
 
     def config_changed(self) -> bool:
         """Check whether the indexing configuration changed."""
-        return self.index["config"] != self.current_config
+        return bool(self.index["config"] != self.current_config)
 
     def reset_index(self) -> None:
         """Reset the index using the current configuration."""

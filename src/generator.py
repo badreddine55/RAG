@@ -20,7 +20,7 @@ class Generator:
         self.model: Any = AutoModelForCausalLM.from_pretrained(
             name,
             device_map="auto",
-            torch_dtype=torch.float32,
+            dtype=torch.float32,
         )
 
         self.model.eval()
@@ -38,14 +38,17 @@ class Generator:
                 "role": "system",
                 "content": (
                     "You are a technical assistant specialized in vLLM.\n"
-                    "Answer the question using only the provided context.\n"
-                    "Identify the most relevant information before answering.\n"
+                    "Answer the question using only "
+                    "the provided context.\n"
+                    "Identify the most relevant information "
+                    "before answering.\n"
                     "Explain the concept, its purpose, and how it works "
                     "when supported by the context.\n"
                     "Preserve exact technical names and identifiers.\n"
                     "Do not invent information.\n"
                     "If the context is insufficient, say so.\n"
-                    "Provide a clear, concise, and technically accurate answer."
+                    "Provide a clear, concise, "
+                    "and technically accurate answer."
                 ),
             },
             {
