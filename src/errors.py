@@ -1,45 +1,73 @@
-"""Discover source files for the RAG indexing pipeline."""
+"""Provide centralized error handling for CLI commands."""
 
-from pathlib import Path
+import functools
+import sys
+from typing import Callable, ParamSpec
+
+from pydantic import ValidationError
 
 
-class Parser:
-    """Discover Python code and documentation files."""
+P = ParamSpec("P")
 
-    def __init__(self) -> None:
-        """Initialize supported extensions and ignored directories."""
-        self.code_ext = {".py"}
-        self.doc_ext = {".md", ".txt", ".rst"}
-        self.ignored_dirs = {
-            "__pycache__", ".git", ".venv", "node_modules",
-        }
 
-    def load_files(
-        self,
-        root: str | Path,
-    ) -> tuple[list[str], list[str]]:
-        """Return sorted code and documentation paths."""
-        root_path = Path(root)
+def handle_errors(
+    func: Callable[P, None],
+) -> Callable[P, None]:
+    """Handle CLI exceptions and exit with a readable message."""
 
-        if not root_path.exists():
-            raise FileNotFoundError(f"Path not found: {root_path}")
-        if not root_path.is_dir():
-            raise NotADirectoryError(f"Not a directory: {root_path}")
+    @functools.wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> None:
+        """Execute a CLI command with exception handling."""
+        try:
+            func(*args, **kwargs)
 
-        code_files: list[str] = []
-        doc_files: list[str] = []
+        except FileNotFoundError as err:
+            print(
+                f"Error: File not found: {err}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from None
 
-        for path in root_path.rglob("*"):
-            relative_dirs = path.relative_to(root_path).parts[:-1]
-            if self.ignored_dirs.intersection(relative_dirs):
-                continue
-            if not path.is_file():
-                continue
+        except PermissionError as err:
+            print(
+                f"Error: Permission denied: {err}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from None
 
-            suffix = path.suffix.lower()
-            if suffix in self.code_ext:
-                code_files.append(path.as_posix())
-            elif suffix in self.doc_ext:
-                doc_files.append(path.as_posix())
+        except ValidationError as err:
+            print(
+                f"Error: Invalid data: {err}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from None
 
-        return sorted(code_files), sorted(doc_files)
+        except (ValueError, TypeError) as err:
+            print(
+                f"Error: Invalid input: {err}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from None
+
+        except OSError as err:
+            print(
+                f"Error: System error: {err}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from None
+
+        except KeyboardInterrupt:
+            print(
+                "\nOperation cancelled.",
+                file=sys.stderr,
+            )
+            raise SystemExit(130) from None
+
+        except Exception as err:
+            print(
+                f"Unexpected error: {type(err).__name__}: {err}",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from None
+
+    return wrapper
