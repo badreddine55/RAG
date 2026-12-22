@@ -39,4 +39,7 @@ models_cache/
 .idea/
 
 # External evaluation tools
-moulinette/datasets_tests/
+moulinette/
+datasets_tests/
+
+/datasets_private.zip

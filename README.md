@@ -10,19 +10,14 @@ The project focuses on information retrieval, text processing, prompt engineerin
 
 ## System architecture
 
-```mermaid
-flowchart LR
-    A[Source files] --> B[Parser / Chunker]
-    B --> C[Tokenizer / Indexer]
-    C --> D[(JSON index)]
-    Q[Question] --> E[BM25 Retriever]
-    D --> E
-    E --> F[Top-k sources]
-    F --> G[Context Builder]
-    G --> H[Qwen3-0.6B]
-    H --> I[Answer + sources]
-    F --> J[Recall@k evaluation]
-```
+The RAG pipeline is divided into four stages:
+
+1. **Indexing:** Parse, chunk, tokenize and store source files.
+2. **Retrieval:** Rank chunks using BM25 and return the top-k sources.
+3. **Augmentation:** Build context from the retrieved sources.
+4. **Generation:** Generate an answer using Qwen3-0.6B.
+
+The evaluator measures retrieval quality using Recall@k.
 
 | Component | Responsibility |
 | --- | --- |
@@ -152,4 +147,4 @@ Recall measures retrieval quality, not generated-answer accuracy.
 - [Hugging Face Transformers](https://huggingface.co/docs/transformers/)
 - [Pydantic](https://docs.pydantic.dev/), [Python Fire](https://github.com/google/python-fire), [FastAPI](https://fastapi.tiangolo.com/)
 
-**Use of AI:** ChatGPT was used to explore RAG concepts and the BM25/IDF formulas, discuss implementation choices, debug indexing, retrieval and generation, review code, suggest testing approaches, and draft this README. AI suggestions must be reviewed and understood before use.
+**Use of AI:** ChatGPT was used to explore RAG concepts and the BM25/IDF formulas, discuss implementation choices, suggest testing approaches
