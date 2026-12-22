@@ -81,7 +81,6 @@ class ContextBuilder:
                 f"File: {source.file_path}\n"
                 f"Content:\n{content}"
             )
-
             separator_size = 2 if context_parts else 0
             remaining = (
                 max_context_characters
